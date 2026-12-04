@@ -272,10 +272,34 @@ void ImGuiImplEmscripten::UpdateMouseCursor()
 bool ImGuiImplEmscripten::OnMouseEvent(int32_t EventType, const EmscriptenMouseEvent* Event)
 {
     auto& io = ImGui::GetIO();
-    io.AddMousePosEvent(Event->targetX, Event->targetY);
-    io.AddMouseButtonEvent(0, Event->buttons & 1);
-    io.AddMouseButtonEvent(1, Event->buttons & 2);
-    io.AddMouseButtonEvent(2, Event->buttons & 4);
+
+    switch (EventType)
+    {
+        case EMSCRIPTEN_EVENT_MOUSEMOVE:
+        case EMSCRIPTEN_EVENT_MOUSEDOWN:
+        case EMSCRIPTEN_EVENT_MOUSEUP:
+        {
+            io.AddMousePosEvent(Event->targetX, Event->targetY);
+
+            constexpr ImGuiMouseButton ButtonMap[] = {
+                ImGuiMouseButton_Left,
+                ImGuiMouseButton_Middle,
+                ImGuiMouseButton_Right,
+            };
+
+            if (EventType != EMSCRIPTEN_EVENT_MOUSEMOVE && static_cast<size_t>(Event->button) < std::size(ButtonMap))
+                io.AddMouseButtonEvent(ButtonMap[Event->button], EventType == EMSCRIPTEN_EVENT_MOUSEDOWN);
+            break;
+        }
+
+        case EMSCRIPTEN_EVENT_MOUSELEAVE:
+            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+            break;
+
+        default:
+            break;
+    }
+
     return io.WantCaptureMouse;
 }
 
