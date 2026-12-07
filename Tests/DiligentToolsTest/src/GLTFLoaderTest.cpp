@@ -625,6 +625,45 @@ TEST(Tools_GLTFLoader, MaterialBuilderResetsTextureTransformComponents)
     EXPECT_FLOAT_EQ(Attribs.VBias, 0.f);
 }
 
+TEST(Tools_GLTFLoader, TransmissionPreservesAlphaMode)
+{
+    struct TestCase
+    {
+        const char*                AlphaMode;
+        GLTF::Material::ALPHA_MODE ExpectedMode;
+        float                      TransmissionFactor;
+    };
+    const TestCase Cases[] = {
+        {nullptr, GLTF::Material::ALPHA_MODE_OPAQUE, 1.f},
+        {"OPAQUE", GLTF::Material::ALPHA_MODE_OPAQUE, 0.f},
+        {"MASK", GLTF::Material::ALPHA_MODE_MASK, 0.75f},
+        {"BLEND", GLTF::Material::ALPHA_MODE_BLEND, 0.5f},
+    };
+
+    const tinygltf::Model Model;
+    for (const TestCase& Case : Cases)
+    {
+        SCOPED_TRACE(Case.AlphaMode != nullptr ? Case.AlphaMode : "omitted");
+        tinygltf::Material Source;
+        if (Case.AlphaMode != nullptr)
+            Source.additionalValues["alphaMode"].string_value = Case.AlphaMode;
+        if (Case.ExpectedMode == GLTF::Material::ALPHA_MODE_MASK)
+            Source.additionalValues["alphaCutoff"].number_value = 0.25;
+
+        tinygltf::Value::Object Transmission;
+        Transmission.emplace("transmissionFactor", tinygltf::Value{static_cast<double>(Case.TransmissionFactor)});
+        Source.extensions.emplace("KHR_materials_transmission", tinygltf::Value{std::move(Transmission)});
+
+        const GLTF::Material Material = GLTF::LoadMaterial(Model, Source);
+        EXPECT_EQ(Material.Attribs.AlphaMode, Case.ExpectedMode);
+        if (Case.ExpectedMode == GLTF::Material::ALPHA_MODE_MASK)
+            EXPECT_FLOAT_EQ(Material.Attribs.AlphaCutoff, 0.25f);
+        ASSERT_NE(Material.Transmission, nullptr);
+        EXPECT_FLOAT_EQ(Material.Transmission->Factor, Case.TransmissionFactor);
+        EXPECT_FLOAT_EQ(Material.Transmission->IOR, 1.5f);
+    }
+}
+
 TEST(Tools_GLTFLoader, SpecularGlossinessLoadsFactors)
 {
     tinygltf::Value::Object Extension;
