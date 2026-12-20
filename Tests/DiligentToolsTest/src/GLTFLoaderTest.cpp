@@ -625,6 +625,27 @@ TEST(Tools_GLTFLoader, MaterialBuilderResetsTextureTransformComponents)
     EXPECT_FLOAT_EQ(Attribs.VBias, 0.f);
 }
 
+// Opaque metallic-roughness materials can specify IOR independently of transmission.
+TEST(Tools_GLTFLoader, LoadsIORWithoutTransmission)
+{
+    const tinygltf::Model Model;
+    EXPECT_FLOAT_EQ(GLTF::LoadMaterial(Model, tinygltf::Material{}).Attribs.IOR, 1.5f);
+
+    for (const double IOR : {1.76, 0.0})
+    {
+        tinygltf::Value::Object Extension;
+        Extension.emplace("ior", tinygltf::Value{IOR});
+        tinygltf::Material Source;
+        Source.extensions.emplace("KHR_materials_ior", tinygltf::Value{std::move(Extension)});
+
+        const GLTF::Material Material = GLTF::LoadMaterial(Model, Source);
+        EXPECT_FLOAT_EQ(Material.Attribs.IOR, static_cast<float>(IOR));
+        EXPECT_FLOAT_EQ(Material.Attribs.Padding[0], 0.f);
+        EXPECT_FLOAT_EQ(Material.Attribs.Padding[1], 0.f);
+        EXPECT_EQ(Material.Transmission, nullptr);
+    }
+}
+
 TEST(Tools_GLTFLoader, TransmissionPreservesAlphaMode)
 {
     struct TestCase
@@ -660,7 +681,7 @@ TEST(Tools_GLTFLoader, TransmissionPreservesAlphaMode)
             EXPECT_FLOAT_EQ(Material.Attribs.AlphaCutoff, 0.25f);
         ASSERT_NE(Material.Transmission, nullptr);
         EXPECT_FLOAT_EQ(Material.Transmission->Factor, Case.TransmissionFactor);
-        EXPECT_FLOAT_EQ(Material.Transmission->IOR, 1.5f);
+        EXPECT_FLOAT_EQ(Material.Attribs.IOR, 1.5f);
     }
 }
 

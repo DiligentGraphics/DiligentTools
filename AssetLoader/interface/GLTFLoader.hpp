@@ -195,8 +195,16 @@ struct Material
         float3 EmissiveFactor = float3{0, 0, 0};
         float  NormalScale    = 1;
 
-        float3 SpecularFactor       = float3{1, 1, 1};
-        float  ClearcoatNormalScale = 1;
+        union
+        {
+            struct
+            {
+                float IOR;
+                float Padding[2];
+            };
+            float3 SpecularFactor = float3{1, 1, 1};
+        };
+        float ClearcoatNormalScale = 1;
 
         int   Workflow       = PBR_WORKFLOW_METALL_ROUGH;
         int   AlphaMode      = ALPHA_MODE_OPAQUE;
@@ -214,8 +222,23 @@ struct Material
 
         // Any user-specific data
         float4 CustomData = float4{0, 0, 0, 0};
+
+        ShaderAttribs(PBR_WORKFLOW _Workflow = PBR_WORKFLOW_METALL_ROUGH) noexcept :
+            Workflow{_Workflow}
+        {
+            if (Workflow == PBR_WORKFLOW_SPEC_GLOSS)
+            {
+                GlossinessFactor = 1;
+            }
+            else
+            {
+                IOR        = 1.5f;
+                Padding[0] = 0.f;
+                Padding[1] = 0.f;
+            }
+        }
     };
-    static_assert(sizeof(ShaderAttribs) % 16 == 0, "ShaderAttribs struct must be 16-byte aligned");
+    static_assert(sizeof(ShaderAttribs) == 96, "Unexpected size of ShaderAttribs");
     ShaderAttribs Attribs;
 
     struct SpecularShaderAttribs
@@ -256,10 +279,9 @@ struct Material
     struct TransmissionShaderAttribs
     {
         float Factor     = 0;
-        float IOR        = 1.5f;
-        float Padding[2] = {};
+        float Padding[3] = {};
     };
-    static_assert(sizeof(TransmissionShaderAttribs) % 16 == 0, "TransmissionShaderAttribs struct must be 16-byte aligned");
+    static_assert(sizeof(TransmissionShaderAttribs) == 16, "Unexpected size of TransmissionShaderAttribs");
     std::unique_ptr<TransmissionShaderAttribs> Transmission;
 
     struct VolumeShaderAttribs
@@ -437,6 +459,10 @@ public:
 
 public:
     Material() noexcept {}
+
+    explicit Material(PBR_WORKFLOW Workflow) noexcept :
+        Attribs{Workflow}
+    {}
 
     // clang-format off
     Material           (Material&&) = default;
