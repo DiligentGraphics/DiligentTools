@@ -664,6 +664,17 @@ TEST(Tools_GLTFLoader, TransmissionPreservesAlphaMode)
     }
 }
 
+// Metallic-roughness materials use the default roughness unless the asset overrides it.
+TEST(Tools_GLTFLoader, MetallicRoughnessLoadsRoughnessFactor)
+{
+    const tinygltf::Model Model;
+    tinygltf::Material    Source;
+    EXPECT_FLOAT_EQ(GLTF::LoadMaterial(Model, Source).Attribs.RoughnessFactor, 1.f);
+
+    Source.values["roughnessFactor"].number_value = 0.25;
+    EXPECT_FLOAT_EQ(GLTF::LoadMaterial(Model, Source).Attribs.RoughnessFactor, 0.25f);
+}
+
 TEST(Tools_GLTFLoader, SpecularGlossinessLoadsFactors)
 {
     tinygltf::Value::Object Extension;
@@ -684,7 +695,7 @@ TEST(Tools_GLTFLoader, SpecularGlossinessLoadsFactors)
     EXPECT_FLOAT_EQ(Material.Attribs.SpecularFactor.x, 0.5f);
     EXPECT_FLOAT_EQ(Material.Attribs.SpecularFactor.y, 0.6f);
     EXPECT_FLOAT_EQ(Material.Attribs.SpecularFactor.z, 0.7f);
-    EXPECT_FLOAT_EQ(Material.Attribs.RoughnessFactor, 0.8f);
+    EXPECT_FLOAT_EQ(Material.Attribs.GlossinessFactor, 0.8f);
 }
 
 TEST(Tools_GLTFLoader, SpecularGlossinessUsesExtensionDefaultsInsteadOfCoreFallback)
@@ -716,7 +727,7 @@ TEST(Tools_GLTFLoader, SpecularGlossinessUsesExtensionDefaultsInsteadOfCoreFallb
     EXPECT_EQ(Material.Attribs.Workflow, GLTF::Material::PBR_WORKFLOW_SPEC_GLOSS);
     EXPECT_EQ(Material.Attribs.BaseColorFactor, (float4{1, 1, 1, 1}));
     EXPECT_EQ(Material.Attribs.SpecularFactor, (float3{1, 1, 1}));
-    EXPECT_FLOAT_EQ(Material.Attribs.RoughnessFactor, 1.f);
+    EXPECT_FLOAT_EQ(Material.Attribs.GlossinessFactor, 1.f);
     EXPECT_EQ(Material.GetTextureId(GLTF::DefaultDiffuseTextureAttribId), -1);
     EXPECT_EQ(Material.GetTextureId(GLTF::DefaultSpecularGlossinessTextureAttibId), -1);
     ExpectTextureUVTransform(Material, GLTF::DefaultDiffuseTextureAttribId, float2{1, 1}, 0);

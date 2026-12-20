@@ -203,9 +203,11 @@ struct Material
         float AlphaCutoff    = 0.5f;
         float MetallicFactor = 1;
 
-        // Roughness factor for metallic-roughness workflow and glossiness factor
-        // for specular-glossiness workflow.
-        float RoughnessFactor          = 1;
+        union
+        {
+            float RoughnessFactor = 1;
+            float GlossinessFactor;
+        };
         float OcclusionFactor          = 1;
         float ClearcoatFactor          = 0;
         float ClearcoatRoughnessFactor = 0;

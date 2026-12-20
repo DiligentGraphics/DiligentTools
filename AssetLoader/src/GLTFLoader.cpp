@@ -1591,9 +1591,9 @@ Material LoadMaterial(const tinygltf::Model&     gltf_model,
             // that optional extension properties use their own defaults rather
             // than the fallback representation intended for clients that do not
             // support the extension.
-            Mat.Attribs.BaseColorFactor = float4{1, 1, 1, 1};
-            Mat.Attribs.SpecularFactor  = float3{1, 1, 1};
-            Mat.Attribs.RoughnessFactor = 1; // Glossiness factor in this workflow.
+            Mat.Attribs.BaseColorFactor  = float4{1, 1, 1, 1};
+            Mat.Attribs.SpecularFactor   = float3{1, 1, 1};
+            Mat.Attribs.GlossinessFactor = 1;
 
             auto ResetTexture = [&](const char* Name) {
                 const int TextureAttribIdx = LoadCtx.GetTextureAttributeIndex(Name);
@@ -1610,7 +1610,7 @@ Material LoadMaterial(const tinygltf::Model&     gltf_model,
             LoadExtensionTexture(gltf_model, LoadCtx, SpecGlossExt, MatBuilder, DiffuseTextureName);
             LoadExtensionParameter(SpecGlossExt, "diffuseFactor", Mat.Attribs.BaseColorFactor);
             LoadExtensionParameter(SpecGlossExt, "specularFactor", Mat.Attribs.SpecularFactor);
-            LoadExtensionParameter(SpecGlossExt, "glossinessFactor", Mat.Attribs.RoughnessFactor);
+            LoadExtensionParameter(SpecGlossExt, "glossinessFactor", Mat.Attribs.GlossinessFactor);
         }
     }
 
