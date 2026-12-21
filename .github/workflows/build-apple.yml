@@ -59,34 +59,36 @@ jobs:
 
     steps:
     - name: Checkout
-      uses: DiligentGraphics/github-action/checkout@v35
+      uses: DiligentGraphics/github-action/checkout@v39
 
     - name: Set up build environment
       if:   success()
-      uses: DiligentGraphics/github-action/setup-build-env@v35
+      uses: DiligentGraphics/github-action/setup-build-env@v39
       with:
         platform: ${{ matrix.platform }}
+        # Vulkan SDK 1.4.370.0 no longer bundles MoltenVK.xcframework.
+        vulkan-sdk-version: '1.4.363.0'
 
     - name: Configure CMake
       if:   success()
-      uses: DiligentGraphics/github-action/configure-cmake@v35
+      uses: DiligentGraphics/github-action/configure-cmake@v39
       with:
         build-type: ${{ matrix.build_type }}
         cmake-args: ${{ matrix.cmake_args }}
 
     - name: Build
       if:   success()
-      uses: DiligentGraphics/github-action/build@v35
+      uses: DiligentGraphics/github-action/build@v39
       with:
         target: install
 
     - name: DiligentToolsTest
       if:   ${{ success() && matrix.platform == 'MacOS' }}
-      uses: DiligentGraphics/github-action/run-tools-tests@v35
+      uses: DiligentGraphics/github-action/run-tools-tests@v39
 
     - name: HLSL2GLSLConverterTest
       if:   ${{ success() && matrix.platform == 'MacOS' }}
-      uses: DiligentGraphics/github-action/run-hlsl2glsl-converter-test@v35
+      uses: DiligentGraphics/github-action/run-hlsl2glsl-converter-test@v39
 
     - name: Upload artifact
       uses: actions/upload-artifact@v7
