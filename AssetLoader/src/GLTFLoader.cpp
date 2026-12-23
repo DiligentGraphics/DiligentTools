@@ -1504,6 +1504,10 @@ Material LoadMaterial(const tinygltf::Model&     gltf_model,
         {
             MatBuilder.GetShaderAttribs().NormalScale = static_cast<float>(tex_it->second.TextureScale());
         }
+        else if (strcmp(Attrib.Name, OcclusionTextureName) == 0)
+        {
+            MatBuilder.GetShaderAttribs().OcclusionFactor = static_cast<float>(tex_it->second.TextureStrength());
+        }
 
         return true;
     };

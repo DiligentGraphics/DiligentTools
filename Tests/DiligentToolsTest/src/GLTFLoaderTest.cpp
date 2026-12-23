@@ -696,6 +696,25 @@ TEST(Tools_GLTFLoader, MetallicRoughnessLoadsRoughnessFactor)
     EXPECT_FLOAT_EQ(GLTF::LoadMaterial(Model, Source).Attribs.RoughnessFactor, 0.25f);
 }
 
+// An omitted occlusion strength defaults to one, while an explicit zero disables occlusion.
+TEST(Tools_GLTFLoader, OcclusionTextureStrength)
+{
+    tinygltf::Model Model;
+    Model.textures.resize(1);
+    tinygltf::Material Source;
+    EXPECT_FLOAT_EQ(GLTF::LoadMaterial(Model, Source).Attribs.OcclusionFactor, 1.f);
+
+    tinygltf::Parameter& Occlusion = Source.additionalValues[GLTF::OcclusionTextureName];
+    Occlusion                      = MakeCoreTextureParameter(0, 0);
+    EXPECT_FLOAT_EQ(GLTF::LoadMaterial(Model, Source).Attribs.OcclusionFactor, 1.f);
+
+    for (float Strength : {0.f, 0.5f, 1.f})
+    {
+        Occlusion.json_double_value["strength"] = Strength;
+        EXPECT_FLOAT_EQ(GLTF::LoadMaterial(Model, Source).Attribs.OcclusionFactor, Strength);
+    }
+}
+
 TEST(Tools_GLTFLoader, SpecularGlossinessLoadsFactors)
 {
     tinygltf::Value::Object Extension;
