@@ -34,6 +34,7 @@
 #include "Image.h"
 
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <initializer_list>
 #include <utility>
@@ -230,6 +231,64 @@ TEST(Tools_GLTFLoader, TangentHandedness)
                                                       Packed.data(), Tangent.ValueType, Tangent.NumComponents, Tangent.Stride,
                                                       2, false}));
         EXPECT_EQ(Packed, Components == 4 ? Tangents : Directions);
+    }
+}
+
+// Read interleaved vertex data as VEC3 and VEC4. Only missing signs and alpha use defaults.
+TEST(Tools_GLTFLoader, DefaultVertexComponents)
+{
+    struct Vertex
+    {
+        float Tangent[4];
+        Uint8 Color[4];
+    };
+    const Vertex Vertices[] = {
+        {{1, 0, 0, -1}, {255, 0, 128, 0}},
+        {{0, 1, 0, 1}, {0, 255, 0, 64}},
+    };
+
+    tinygltf::Model   Source;
+    tinygltf::Buffer& Buffer = Source.buffers.emplace_back();
+    Buffer.data.resize(sizeof(Vertices));
+    std::memcpy(Buffer.data.data(), Vertices, sizeof(Vertices));
+
+    tinygltf::BufferView& View = Source.bufferViews.emplace_back();
+    View.buffer                = 0;
+    View.byteLength            = sizeof(Vertices);
+    View.byteStride            = sizeof(Vertex);
+
+    tinygltf::Accessor& Accessor = Source.accessors.emplace_back();
+    Accessor.bufferView          = 0;
+    Accessor.count               = 2;
+    const GLTF::TinyGltfModelView Model{Source};
+
+    for (const int Type : {TINYGLTF_TYPE_VEC3, TINYGLTF_TYPE_VEC4})
+    {
+        SCOPED_TRACE(Type);
+        Accessor.type                 = Type;
+        const bool HasFourthComponent = Type == TINYGLTF_TYPE_VEC4;
+
+        float4 Tangents[2] = {};
+        float4 Colors[2]   = {};
+        for (const GLTF::VertexAttributeDesc& Attrib : GLTF::DefaultVertexAttributes)
+        {
+            const bool IsTangent = std::strcmp(Attrib.Name, GLTF::TangentAttributeName) == 0;
+            if (!IsTangent && std::strcmp(Attrib.Name, GLTF::VertexColorAttributeName) != 0)
+            {
+                continue;
+            }
+
+            Accessor.byteOffset    = IsTangent ? offsetof(Vertex, Tangent) : offsetof(Vertex, Color);
+            Accessor.componentType = IsTangent ? TINYGLTF_COMPONENT_TYPE_FLOAT : TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE;
+            Accessor.normalized    = !IsTangent;
+            ASSERT_TRUE(GLTF::WriteVertexAttribute(GLTF::GetGltfDataInfo(Model, 0), Attrib,
+                                                   IsTangent ? Tangents : Colors, sizeof(float4), 2));
+        }
+
+        EXPECT_EQ(Tangents[0], float4(1, 0, 0, HasFourthComponent ? -1.f : 1.f));
+        EXPECT_EQ(Tangents[1], float4(0, 1, 0, 1));
+        EXPECT_EQ(Colors[0], float4(1, 0, 128.f / 255.f, HasFourthComponent ? 0.f : 1.f));
+        EXPECT_EQ(Colors[1], float4(0, 1, 0, HasFourthComponent ? 64.f / 255.f : 1.f));
     }
 }
 

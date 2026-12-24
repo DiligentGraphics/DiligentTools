@@ -936,9 +936,9 @@ struct VertexAttributeDesc
 
     /// Default attribute value.
 
-    /// This value is used when the attribute is not present in the source GLTF model.
+    /// This value supplies missing attributes and trailing components omitted by the source.
     /// The pointer must point to a value of the appropriate type (e.g. float3 for VT_FLOAT32, 3).
-    /// If this value is null, the attribute will be initialized with zeros.
+    /// If this value is null, missing components are initialized to zero.
     const void* pDefaultValue = nullptr;
 
     constexpr VertexAttributeDesc() noexcept {}
@@ -968,6 +968,28 @@ struct VertexAttributeDesc
         NumComponents{_NumComponents},
         pDefaultValue{_pDefaultValue}
     {}
+
+    struct DefaultComponents
+    {
+        const Uint8* pData      = nullptr;
+        Uint32       ByteOffset = 0;
+        Uint32       Count      = 0;
+
+        explicit operator bool() const noexcept
+        {
+            return Count != 0;
+        }
+    };
+
+    /// Returns the part of the destination default that the source does not provide.
+    DefaultComponents GetDefaultComponents(Uint32 NumSrcComponents) const noexcept
+    {
+        if (pDefaultValue == nullptr || NumSrcComponents >= NumComponents)
+            return {};
+
+        const Uint32 ByteOffset = NumSrcComponents * GetValueSize(ValueType);
+        return {static_cast<const Uint8*>(pDefaultValue) + ByteOffset, ByteOffset, NumComponents - NumSrcComponents};
+    }
 };
 
 static constexpr char PositionAttributeName[]    = "POSITION";
@@ -980,6 +1002,8 @@ static constexpr char WeightsAttributeName[]     = "WEIGHTS_0";
 static constexpr char TangentAttributeName[]     = "TANGENT";
 
 static constexpr float4 DefaultVertexColor{1, 1, 1, 1};
+// Three-component tangents use a right-handed frame (w = +1).
+static constexpr float4 DefaultVertexTangent{1, 0, 0, 1};
 
 /// Default vertex attributes.
 // clang-format off
@@ -994,7 +1018,7 @@ static constexpr std::array<VertexAttributeDesc, 8> DefaultVertexAttributes =
         VertexAttributeDesc{WeightsAttributeName, 1, VT_FLOAT32, 4},
 
         VertexAttributeDesc{VertexColorAttributeName, 3, VT_FLOAT32, 4, &DefaultVertexColor},
-        VertexAttributeDesc{TangentAttributeName,     4, VT_FLOAT32, 4} // xyz direction and bitangent sign in w
+        VertexAttributeDesc{TangentAttributeName,     4, VT_FLOAT32, 4, &DefaultVertexTangent}
     };
 // clang-format on
 

@@ -310,6 +310,48 @@ auto GetGltfDataInfo(const GltfModelType& GltfModel, int AccessorId)
     return GltfDataInfo{GltfAccessor, pSrcData, SrcCount, SrcByteStride};
 }
 
+template <typename GltfDataInfoType>
+bool WriteVertexAttribute(const GltfDataInfoType&    Src,
+                          const VertexAttributeDesc& DstAttrib,
+                          void*                      pDst,
+                          Uint32                     VertexStride,
+                          Uint32                     VertexCount)
+{
+    if (VertexCount == 0)
+        return true;
+
+    VERIFY_EXPR(Src.ByteStride > 0);
+    VERIFY_EXPR(static_cast<Uint32>(Src.Count) == VertexCount);
+    const Uint32 NumSrcComponents = static_cast<Uint32>(Src.Accessor.GetNumComponents());
+    const bool   Written          = VertexDataConverter::Write({
+        Src.pData,
+        Src.Accessor.GetComponentType(),
+        NumSrcComponents,
+        static_cast<Uint32>(Src.ByteStride),
+        pDst,
+        DstAttrib.ValueType,
+        DstAttrib.NumComponents,
+        VertexStride,
+        VertexCount,
+        Src.Accessor.IsNormalized(),
+    });
+    if (!Written)
+        return false;
+
+    const VertexAttributeDesc::DefaultComponents Defaults = DstAttrib.GetDefaultComponents(NumSrcComponents);
+    if (!Defaults)
+        return true;
+
+    return VertexDataConverter::WriteDefault({
+        Defaults.pData,
+        static_cast<Uint8*>(pDst) + Defaults.ByteOffset,
+        DstAttrib.ValueType,
+        Defaults.Count,
+        VertexStride,
+        VertexCount,
+    });
+}
+
 template <typename GltfModelType>
 bool AppendMorphTargetAttribute(const GltfModelType& GltfModel,
                                 int                  AccessorId,
@@ -1014,26 +1056,8 @@ Uint32 MeshLoader::ConvertVertexData(const GltfModelType& GltfModel,
             }
         }
 
-        const auto GltfVerts     = GetGltfDataInfo(GltfModel, AccessorId);
-        const auto ValueType     = GltfVerts.Accessor.GetComponentType();
-        const auto NumComponents = GltfVerts.Accessor.GetNumComponents();
-        const auto SrcStride     = GltfVerts.ByteStride;
-        const bool IsNormalized  = GltfVerts.Accessor.IsNormalized();
-        VERIFY_EXPR(SrcStride > 0);
-
-        VERIFY_EXPR(static_cast<Uint32>(GltfVerts.Count) == VertexCount);
-        const bool Written = VertexDataConverter::Write({
-            GltfVerts.pData,
-            ValueType,
-            static_cast<Uint32>(NumComponents),
-            static_cast<Uint32>(SrcStride),
-            &VertexData[DataOffset + Attrib.RelativeOffset],
-            Attrib.ValueType,
-            Attrib.NumComponents,
-            VertexStride,
-            VertexCount,
-            IsNormalized,
-        });
+        const bool Written = WriteVertexAttribute(GetGltfDataInfo(GltfModel, AccessorId), Attrib,
+                                                  &VertexData[DataOffset + Attrib.RelativeOffset], VertexStride, VertexCount);
         VERIFY_EXPR(Written);
 
         m_Model.VertexData.EnabledAttributeFlags |= (1u << i);
