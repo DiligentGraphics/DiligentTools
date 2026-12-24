@@ -994,7 +994,7 @@ static constexpr std::array<VertexAttributeDesc, 8> DefaultVertexAttributes =
         VertexAttributeDesc{WeightsAttributeName, 1, VT_FLOAT32, 4},
 
         VertexAttributeDesc{VertexColorAttributeName, 3, VT_FLOAT32, 4, &DefaultVertexColor},
-        VertexAttributeDesc{TangentAttributeName,     4, VT_FLOAT32, 3}
+        VertexAttributeDesc{TangentAttributeName,     4, VT_FLOAT32, 4} // xyz direction and bitangent sign in w
     };
 // clang-format on
 

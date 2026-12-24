@@ -193,6 +193,46 @@ TEST(Tools_GLTFLoader, MSFTTextureDDSRejectsNonDDSImageData)
     EXPECT_EQ(GLTF::MSFTTextureDDS::GetSource(Texture, Model), -1);
 }
 
+// The default layout keeps both tangent signs. A custom xyz layout still drops only w.
+TEST(Tools_GLTFLoader, TangentHandedness)
+{
+    const std::vector<float> Tangents{1, 0, 0, 1, 0, 1, 0, -1};
+    const std::vector<float> Directions{1, 0, 0, 0, 1, 0};
+
+    const GLTF::VertexAttributeDesc LegacyTangent{GLTF::TangentAttributeName, 0, VT_FLOAT32, 3};
+    for (Uint32 Components : {4u, 3u})
+    {
+        SCOPED_TRACE(Components);
+        GLTF::ModelCreateInfo CreateInfo;
+        if (Components == 3)
+        {
+            CreateInfo.VertexAttributes    = &LegacyTangent;
+            CreateInfo.NumVertexAttributes = 1;
+        }
+
+        GLTF::Model Model{CreateInfo};
+        Uint32      Index = 0;
+        while (Index < Model.GetNumVertexAttributes() && std::strcmp(Model.GetVertexAttribute(Index).Name, GLTF::TangentAttributeName) != 0)
+        {
+            ++Index;
+        }
+        ASSERT_LT(Index, Model.GetNumVertexAttributes());
+
+        InputLayoutDescX Layout = GLTF::VertexAttributesToInputLayout(&Model.GetVertexAttribute(0), Model.GetNumVertexAttributes());
+        Layout.ResolveAutoOffsetsAndStrides();
+        const LayoutElement& Tangent = Layout[Index];
+        ASSERT_EQ(Tangent.ValueType, VT_FLOAT32);
+        ASSERT_EQ(Tangent.NumComponents, Components);
+        ASSERT_EQ(Tangent.Stride, Components * sizeof(float));
+
+        std::vector<float> Packed(2 * Components);
+        ASSERT_TRUE(GLTF::VertexDataConverter::Write({Tangents.data(), VT_FLOAT32, 4, sizeof(float4),
+                                                      Packed.data(), Tangent.ValueType, Tangent.NumComponents, Tangent.Stride,
+                                                      2, false}));
+        EXPECT_EQ(Packed, Components == 4 ? Tangents : Directions);
+    }
+}
+
 TEST(Tools_GLTFLoader, AnimationSamplerOutputsPreserveTypeAndUseTightlyPackedStorage)
 {
     tinygltf::Model Source;
