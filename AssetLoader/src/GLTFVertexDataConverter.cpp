@@ -25,6 +25,7 @@
  */
 
 #include "GLTFVertexDataConverter.hpp"
+#include "GLTFVertexDataPacking.hpp"
 
 #include "DebugUtilities.hpp"
 
@@ -109,7 +110,12 @@ bool WriteAttributeData(const VertexDataConverter::WriteAttribs& Attribs)
     }
     else
     {
-        for (Uint32 Elem = 0; Elem < Attribs.NumElements; ++Elem)
+        Uint32 FirstElem = 0;
+        if constexpr (DstNormalized && std::is_same_v<SrcType, float> && (std::is_same_v<DstType, Uint8> || std::is_same_v<DstType, Int16>))
+        {
+            FirstElem = VertexPacking::WriteNormalized<DstType>(Attribs);
+        }
+        for (Uint32 Elem = FirstElem; Elem < Attribs.NumElements; ++Elem)
         {
             const Uint8* pSrcCmpBytes = pSrcBytes + size_t{Attribs.SrcElementStride} * Elem;
             Uint8*       pDstCmpBytes = pDstBytes + size_t{Attribs.DstElementStride} * Elem;

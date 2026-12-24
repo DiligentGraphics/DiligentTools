@@ -2,8 +2,8 @@ cmake_minimum_required (VERSION 3.10)
 
 project(Diligent-AssetLoader CXX)
 
-set(INCLUDE 
-    #include/GLTFLoader.hpp
+set(INCLUDE
+    include/GLTFVertexDataPacking.hpp
 )
 
 set(INTERFACE
@@ -28,6 +28,10 @@ set(SOURCE
     src/DXSDKMeshLoader.cpp
     src/GLTFResourceManager.cpp
 )
+
+if(PLATFORM_WEB)
+    set_source_files_properties(src/GLTFVertexDataConverter.cpp PROPERTIES COMPILE_OPTIONS "-msimd128")
+endif()
 
 add_library(Diligent-AssetLoader STATIC ${SOURCE} ${INCLUDE} ${INTERFACE})
 set_common_target_properties(Diligent-AssetLoader)
