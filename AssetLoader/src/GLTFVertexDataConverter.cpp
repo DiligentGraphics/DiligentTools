@@ -27,9 +27,11 @@
 #include "GLTFVertexDataConverter.hpp"
 #include "GLTFVertexDataPacking.hpp"
 
+#include "BasicMath.hpp"
 #include "DebugUtilities.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <type_traits>
@@ -130,6 +132,64 @@ bool WriteAttributeData(const VertexDataConverter::WriteAttribs& Attribs)
         }
     }
 
+    return true;
+}
+
+__forceinline Vector2<Int16> EncodeOctahedralNormal(const float3& Normal)
+{
+    constexpr Int16          Max        = std::numeric_limits<Int16>::max();
+    constexpr Vector2<Int16> ZeroNormal = {-Max, -Max};
+
+    const float X      = std::abs(Normal.x);
+    const float Y      = std::abs(Normal.y);
+    const float L1Norm = X + Y + std::abs(Normal.z);
+    // Reject normals that would produce a nonfinite quantization scale.
+    if (L1Norm <= Max / std::numeric_limits<float>::max() || !std::isfinite(L1Norm))
+        return ZeroNormal;
+
+    // Fold the lower hemisphere before scaling. For z < 0, 1 - |y| / L1 = (|x| - z) / L1.
+    const float Fold  = std::max(-Normal.z, 0.f);
+    const float Scale = Max / L1Norm;
+    const int   U     = static_cast<int>((X + Fold) * Scale + 0.5f);
+    const int   V     = static_cast<int>((Y + Fold) * Scale + 0.5f);
+
+    // Restore the signs after rounding, treating both signs of zero as positive.
+    const Vector2<Int16> Packed{static_cast<Int16>(Normal.x < 0 ? -U : U),
+                                static_cast<Int16>(Normal.y < 0 ? -V : V)};
+
+    // All four corners decode to -Z. Keep one corner exclusively for zero normals.
+    return Packed == ZeroNormal ? Vector2<Int16>{Max, Max} : Packed;
+}
+
+template <typename SrcType>
+bool WriteOctahedralNormalData(const VertexDataConverter::WriteAttribs& Attribs)
+{
+    if (Attribs.NumElements == 0)
+        return true;
+
+    if (Attribs.pSrc == nullptr || Attribs.pDst == nullptr ||
+        Attribs.SrcElementStride < 3 * sizeof(SrcType) || Attribs.DstElementStride < 2 * sizeof(Int16))
+        return false;
+
+    const Uint8* pSrc = static_cast<const Uint8*>(Attribs.pSrc);
+    Uint8*       pDst = static_cast<Uint8*>(Attribs.pDst);
+    for (Uint32 i = 0; i < Attribs.NumElements; ++i)
+    {
+        SrcType XYZ[3];
+        std::memcpy(XYZ, pSrc + size_t{i} * Attribs.SrcElementStride, sizeof(XYZ));
+        if constexpr (std::is_integral_v<SrcType>)
+        {
+            // The SNORM scale cancels in the projection, but both encodings of -1 must agree.
+            constexpr SrcType Min = -std::numeric_limits<SrcType>::max();
+            for (SrcType& Component : XYZ)
+            {
+                Component = std::max(Component, Min);
+            }
+        }
+
+        const Vector2<Int16> Packed = EncodeOctahedralNormal(float3::MakeVector(XYZ));
+        std::memcpy(pDst + size_t{i} * Attribs.DstElementStride, &Packed, sizeof(Packed));
+    }
     return true;
 }
 
@@ -238,6 +298,21 @@ bool VertexDataConverter::Write(const WriteAttribs& Attribs)
     }
 #undef CASE
 #undef INNER_CASE
+}
+
+bool VertexDataConverter::WriteOctahedralNormals(const WriteAttribs& Attribs)
+{
+    if (Attribs.NumSrcComponents != 3 ||
+        Attribs.DstType != VT_INT16 || Attribs.NumDstComponents != 2 || !Attribs.DstNormalized)
+        return false;
+
+    switch (Attribs.SrcType)
+    {
+        case VT_FLOAT32: return WriteOctahedralNormalData<float>(Attribs);
+        case VT_INT8: return Attribs.SrcNormalized && WriteOctahedralNormalData<Int8>(Attribs);
+        case VT_INT16: return Attribs.SrcNormalized && WriteOctahedralNormalData<Int16>(Attribs);
+        default: return false;
+    }
 }
 
 bool VertexDataConverter::WriteDefault(const WriteDefaultAttribs& Attribs)
