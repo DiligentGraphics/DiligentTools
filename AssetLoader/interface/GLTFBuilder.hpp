@@ -334,6 +334,7 @@ bool WriteVertexAttribute(const GltfDataInfoType&    Src,
         VertexStride,
         VertexCount,
         Src.Accessor.IsNormalized(),
+        DstAttrib.IsNormalized,
     });
     if (!Written)
         return false;

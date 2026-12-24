@@ -929,6 +929,10 @@ struct VertexAttributeDesc
     /// The number of components in the attribute.
     Uint8 NumComponents = 0;
 
+    /// Use normalized 8- or 16-bit integers for both conversion and vertex fetch.
+    /// Ignored for floating-point and 32-bit integer components.
+    bool IsNormalized = false;
+
     /// Relative offset, in bytes, from the start of the vertex data to the start of the attribute.
     /// If this value is set to `0xFFFFFFFF` (the default value), the offset will
     /// be computed automatically by placing the attribute right after the previous one.
@@ -937,7 +941,7 @@ struct VertexAttributeDesc
     /// Default attribute value.
 
     /// This value supplies missing attributes and trailing components omitted by the source.
-    /// The pointer must point to a value of the appropriate type (e.g. float3 for VT_FLOAT32, 3).
+    /// The value must already be encoded in the destination format (e.g. 255 represents 1.0 in UNORM8).
     /// If this value is null, missing components are initialized to zero.
     const void* pDefaultValue = nullptr;
 
@@ -948,11 +952,13 @@ struct VertexAttributeDesc
                                   VALUE_TYPE  _ValueType,
                                   Uint8       _NumComponents,
                                   Uint32      _RelativeOffset = VertexAttributeDesc{}.RelativeOffset,
-                                  const void* _pDefaultValue  = VertexAttributeDesc{}.pDefaultValue) noexcept :
+                                  const void* _pDefaultValue  = VertexAttributeDesc{}.pDefaultValue,
+                                  bool        _IsNormalized   = VertexAttributeDesc{}.IsNormalized) noexcept :
         Name{_Name},
         BufferId{_BufferId},
         ValueType{_ValueType},
         NumComponents{_NumComponents},
+        IsNormalized{_IsNormalized},
         RelativeOffset{_RelativeOffset},
         pDefaultValue{_pDefaultValue}
     {}
@@ -961,12 +967,17 @@ struct VertexAttributeDesc
                                   Uint8       _BufferId,
                                   VALUE_TYPE  _ValueType,
                                   Uint8       _NumComponents,
-                                  const void* _pDefaultValue) noexcept :
-        Name{_Name},
-        BufferId{_BufferId},
-        ValueType{_ValueType},
-        NumComponents{_NumComponents},
-        pDefaultValue{_pDefaultValue}
+                                  const void* _pDefaultValue,
+                                  bool        _IsNormalized = VertexAttributeDesc{}.IsNormalized) noexcept :
+        VertexAttributeDesc{
+            _Name,
+            _BufferId,
+            _ValueType,
+            _NumComponents,
+            VertexAttributeDesc{}.RelativeOffset,
+            _pDefaultValue,
+            _IsNormalized,
+        }
     {}
 
     struct DefaultComponents

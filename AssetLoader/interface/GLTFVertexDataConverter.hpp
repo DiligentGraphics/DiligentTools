@@ -49,19 +49,34 @@ public:
         Uint32     NumDstComponents = 0;
         Uint32     DstElementStride = 0;
 
-        Uint32 NumElements  = 0;
-        bool   IsNormalized = false;
+        Uint32 NumElements = 0;
+
+        /// Decode 8- or 16-bit source integers as UNORM or SNORM when writing
+        /// floating-point or normalized destinations.
+        bool SrcNormalized = false;
+
+        /// Encode 8- or 16-bit destination integers as UNORM or SNORM.
+        /// Ignored for floating-point and 32-bit integer destinations.
+        /// Raw integer destinations use an unscaled numeric cast.
+        bool DstNormalized = false;
     };
+
+    /// Returns the effective normalization flag for vertex conversion and fetch.
+    static bool ResolveNormalization(VALUE_TYPE Type, bool IsNormalized);
 
     /// Returns whether Write supports the source and destination component types.
     /// INT8/16/32, UINT8/16/32, and FLOAT32 can be converted to each other.
-    /// FLOAT16 supports only exact FLOAT16 copies; other types are unsupported.
+    /// FLOAT16 supports only exact FLOAT16 copies. Other types are unsupported.
     /// This checks type support only; data pointers, counts, and strides are
     /// validated by Write.
     static bool IsConversionSupported(VALUE_TYPE SrcType, VALUE_TYPE DstType);
 
     /// Writes supported attribute data, preserving unused destination components
-    /// and padding. FLOAT16 copies preserve the source bits and ignore IsNormalized.
+    /// and padding. FLOAT16 copies preserve the source bits and ignore both normalization flags.
+    /// For raw integer destinations, floating-point values must fit after truncation.
+    /// Normalized writes clamp to [0, 1] or [-1, 1] and round to the nearest
+    /// representable value, with ties rounded away from zero. Matching normalized
+    /// formats preserve the original bits, including both encodings of -1.
     /// Returns false for unsupported type pairs or invalid data parameters.
     static bool Write(const WriteAttribs& Attribs);
 

@@ -109,33 +109,6 @@ DstType ExpectedConvert(SrcType Src)
 }
 
 template <>
-Uint8 ExpectedConvert<Uint8, true, Float32>(Float32 Src)
-{
-    const Float32 Value = std::max(0.f, std::min(Src * 255.f + 0.5f, 255.f));
-    return static_cast<Uint8>(Value);
-}
-
-template <>
-Uint8 ExpectedConvert<Uint8, false, Float32>(Float32 Src)
-{
-    return ExpectedConvert<Uint8, true>(Src);
-}
-
-template <>
-Int8 ExpectedConvert<Int8, true, Float32>(Float32 Src)
-{
-    const Float32 Round = Src > 0.f ? +0.5f : -0.5f;
-    const Float32 Value = std::max(-127.f, std::min(Src * 127.f + Round, 127.f));
-    return static_cast<Int8>(Value);
-}
-
-template <>
-Int8 ExpectedConvert<Int8, false, Float32>(Float32 Src)
-{
-    return ExpectedConvert<Int8, true>(Src);
-}
-
-template <>
 Float32 ExpectedConvert<Float32, true, Int8>(Int8 Src)
 {
     return std::max(static_cast<Float32>(Src), -127.f) / 127.f;
@@ -289,6 +262,21 @@ void TestWriteDefaultType()
     }
 }
 
+template <VALUE_TYPE SrcType, VALUE_TYPE DstType>
+void TestNormalizedWrite(const std::vector<typename VALUE_TYPE2CType<SrcType>::CType>& Src,
+                         const std::vector<typename VALUE_TYPE2CType<DstType>::CType>& Expected,
+                         bool                                                          SrcNormalized = false)
+{
+    using Dst = typename VALUE_TYPE2CType<DstType>::CType;
+
+    ASSERT_TRUE(GLTF::VertexDataConverter::IsConversionSupported(SrcType, DstType));
+    std::vector<Dst> Actual(Src.size());
+    ASSERT_TRUE(GLTF::VertexDataConverter::Write({Src.data(), SrcType, 1, sizeof(Src[0]),
+                                                  Actual.data(), DstType, 1, sizeof(Dst),
+                                                  static_cast<Uint32>(Src.size()), SrcNormalized, true}));
+    EXPECT_EQ(Actual, Expected);
+}
+
 } // namespace
 
 TEST(Tools_GLTFVertexDataConverter, WritesEverySupportedTypePair)
@@ -309,6 +297,51 @@ TEST(Tools_GLTFVertexDataConverter, WritesEverySupportedTypePairWhenSourceHasMor
 TEST(Tools_GLTFVertexDataConverter, WritesEverySupportedNormalizedTypePairWhenSourceHasMoreComponents)
 {
     TestWriteAllSupportedTypePairs<true>(4, 3);
+}
+
+// Check saturation and halfway rounding at both destination widths.
+TEST(Tools_GLTFVertexDataConverter, PacksNormalizedFloats)
+{
+    const std::vector<float> Values{-2.f, -1.f, -0.5f, 0.f, 0.5f, 1.f, 2.f};
+    TestNormalizedWrite<VT_FLOAT32, VT_INT8>(Values, {-127, -127, -64, 0, 64, 127, 127});
+    TestNormalizedWrite<VT_FLOAT32, VT_INT16>(Values, {-32767, -32767, -16384, 0, 16384, 32767, 32767});
+    TestNormalizedWrite<VT_FLOAT32, VT_UINT8>(Values, {0, 0, 0, 0, 128, 255, 255});
+    TestNormalizedWrite<VT_FLOAT32, VT_UINT16>(Values, {0, 0, 0, 0, 32768, 65535, 65535});
+}
+
+// Rescale normalized inputs across widths and signs. Matching formats preserve both SNORM encodings of -1.
+TEST(Tools_GLTFVertexDataConverter, RescalesNormalizedIntegers)
+{
+    TestNormalizedWrite<VT_UINT16, VT_UINT8>({0, 128, 129, 32767, 32768, 65535}, {0, 0, 1, 127, 128, 255}, true);
+    TestNormalizedWrite<VT_UINT8, VT_UINT16>({0, 1, 128, 255}, {0, 257, 32896, 65535}, true);
+    TestNormalizedWrite<VT_INT8, VT_INT16>({-128, -127, 0, 64, 127}, {-32767, -32767, 0, 16513, 32767}, true);
+    TestNormalizedWrite<VT_INT16, VT_INT8>({-32768, -32767, -16384, 16384, 32767}, {-127, -127, -64, 64, 127}, true);
+    TestNormalizedWrite<VT_INT16, VT_UINT16>({-32768, -1, 0, 16336, 32767}, {0, 0, 0, 32672, 65535}, true);
+    TestNormalizedWrite<VT_UINT16, VT_INT16>({0, 32768, 65535}, {0, 16384, 32767}, true);
+    TestNormalizedWrite<VT_INT16, VT_INT16>({-32768, -32767, 32767}, {-32768, -32767, 32767}, true);
+}
+
+// Raw integer inputs carry numeric values, even when the component types match.
+TEST(Tools_GLTFVertexDataConverter, DistinguishesRawAndNormalizedValues)
+{
+    TestNormalizedWrite<VT_INT16, VT_INT16>({-2, -1, 0, 1, 2}, {-32767, -32767, 0, 32767, 32767});
+    TestNormalizedWrite<VT_UINT8, VT_UINT16>({0, 1, 255}, {0, 65535, 65535});
+
+    const float        Joints[] = {0.f, 1.f, 42.f, 255.f};
+    std::vector<Uint8> Packed(4);
+    ASSERT_TRUE(GLTF::VertexDataConverter::Write({Joints, VT_FLOAT32, 4, sizeof(Joints),
+                                                  Packed.data(), VT_UINT8, 4, 4,
+                                                  1}));
+    EXPECT_EQ(Packed, (std::vector<Uint8>{0, 1, 42, 255}));
+}
+
+// Ignoring the destination flag must preserve source decoding, half bits, and raw integer casts.
+TEST(Tools_GLTFVertexDataConverter, IgnoresUnsupportedDestinationNormalization)
+{
+    TestNormalizedWrite<VT_UINT8, VT_FLOAT32>({0, 255}, {0.f, 1.f}, true);
+    TestNormalizedWrite<VT_FLOAT16, VT_FLOAT16>({0x8000, 0x7E01}, {0x8000, 0x7E01}, true);
+    TestNormalizedWrite<VT_FLOAT32, VT_INT32>({-42.5f, 3.5f}, {-42, 3});
+    TestNormalizedWrite<VT_FLOAT32, VT_UINT32>({0.5f, 42.5f}, {0, 42});
 }
 
 TEST(Tools_GLTFVertexDataConverter, CopiesFloat16BitsWithUnalignedStrides)

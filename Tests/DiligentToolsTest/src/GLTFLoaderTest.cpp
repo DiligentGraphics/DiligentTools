@@ -33,6 +33,7 @@
 
 #include "Image.h"
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -234,7 +235,54 @@ TEST(Tools_GLTFLoader, TangentHandedness)
     }
 }
 
-// Read interleaved vertex data as VEC3 and VEC4. Only missing signs and alpha use defaults.
+// Match normalized vertex fetch to the selected encoding without normalizing joint indices.
+TEST(Tools_GLTFLoader, VertexAttributeNormalization)
+{
+    const GLTF::VertexAttributeDesc Attributes[] = {
+        {GLTF::TangentAttributeName, 0, VT_INT16, 4, nullptr, true},
+        {GLTF::VertexColorAttributeName, 0, VT_UINT8, 4, nullptr, true},
+        {GLTF::JointsAttributeName, 0, VT_UINT16, 4},
+        {"JOINTS_1", 0, VT_UINT8, 4},
+    };
+    InputLayoutDescX Layout = GLTF::VertexAttributesToInputLayout(Attributes, std::size(Attributes));
+    Layout.ResolveAutoOffsetsAndStrides();
+    EXPECT_TRUE(Layout[0].IsNormalized);
+    EXPECT_TRUE(Layout[1].IsNormalized);
+    EXPECT_FALSE(Layout[2].IsNormalized);
+    EXPECT_FALSE(Layout[3].IsNormalized);
+    EXPECT_EQ(Layout[0].Stride, 24u);
+
+    GLTF::ModelCreateInfo CreateInfo;
+    CreateInfo.VertexAttributes    = Attributes;
+    CreateInfo.NumVertexAttributes = std::size(Attributes);
+    const GLTF::Model Model{CreateInfo};
+    for (size_t i = 0; i < std::size(Attributes); ++i)
+    {
+        EXPECT_EQ(Model.GetVertexAttribute(i).IsNormalized, Attributes[i].IsNormalized);
+    }
+}
+
+// The model and input layout ignore unsupported normalization without changing the caller's descriptors.
+TEST(Tools_GLTFLoader, IgnoresUnsupportedVertexNormalization)
+{
+    for (const VALUE_TYPE Type : {VT_FLOAT16, VT_FLOAT32, VT_INT32, VT_UINT32})
+    {
+        SCOPED_TRACE(Type);
+        const GLTF::VertexAttributeDesc Attrib{"CUSTOM", 0, Type, 4, nullptr, true};
+        GLTF::ModelCreateInfo           CreateInfo;
+        CreateInfo.VertexAttributes    = &Attrib;
+        CreateInfo.NumVertexAttributes = 1;
+
+        const GLTF::Model      Model{CreateInfo};
+        const InputLayoutDescX Layout = GLTF::VertexAttributesToInputLayout(&Attrib, 1);
+        EXPECT_FALSE(Model.GetVertexAttribute(0).IsNormalized);
+        EXPECT_FALSE(Layout[0].IsNormalized);
+        EXPECT_EQ(Layout[0].ValueType, Type);
+        EXPECT_TRUE(Attrib.IsNormalized);
+    }
+}
+
+// Read interleaved VEC3 and VEC4 into float and packed attributes. Only missing signs and alpha use defaults.
 TEST(Tools_GLTFLoader, DefaultVertexComponents)
 {
     struct Vertex
@@ -246,6 +294,15 @@ TEST(Tools_GLTFLoader, DefaultVertexComponents)
         {{1, 0, 0, -1}, {255, 0, 128, 0}},
         {{0, 1, 0, 1}, {0, 255, 0, 64}},
     };
+
+    struct PackedVertex
+    {
+        std::array<Int16, 4> Tangent;
+        std::array<Uint8, 4> Color;
+    };
+    const PackedVertex              Defaults{{32767, 0, 0, 32767}, {255, 255, 255, 255}};
+    const GLTF::VertexAttributeDesc PackedTangent{GLTF::TangentAttributeName, 0, VT_INT16, 4, Defaults.Tangent.data(), true};
+    const GLTF::VertexAttributeDesc PackedColor{GLTF::VertexColorAttributeName, 0, VT_UINT8, 4, Defaults.Color.data(), true};
 
     tinygltf::Model   Source;
     tinygltf::Buffer& Buffer = Source.buffers.emplace_back();
@@ -268,8 +325,9 @@ TEST(Tools_GLTFLoader, DefaultVertexComponents)
         Accessor.type                 = Type;
         const bool HasFourthComponent = Type == TINYGLTF_TYPE_VEC4;
 
-        float4 Tangents[2] = {};
-        float4 Colors[2]   = {};
+        float4       Tangents[2] = {};
+        float4       Colors[2]   = {};
+        PackedVertex Packed[2]   = {};
         for (const GLTF::VertexAttributeDesc& Attrib : GLTF::DefaultVertexAttributes)
         {
             const bool IsTangent = std::strcmp(Attrib.Name, GLTF::TangentAttributeName) == 0;
@@ -283,12 +341,20 @@ TEST(Tools_GLTFLoader, DefaultVertexComponents)
             Accessor.normalized    = !IsTangent;
             ASSERT_TRUE(GLTF::WriteVertexAttribute(GLTF::GetGltfDataInfo(Model, 0), Attrib,
                                                    IsTangent ? Tangents : Colors, sizeof(float4), 2));
+            void* const pPacked = IsTangent ? static_cast<void*>(Packed[0].Tangent.data()) : Packed[0].Color.data();
+            ASSERT_TRUE(GLTF::WriteVertexAttribute(GLTF::GetGltfDataInfo(Model, 0), IsTangent ? PackedTangent : PackedColor,
+                                                   pPacked, sizeof(PackedVertex), 2));
         }
 
         EXPECT_EQ(Tangents[0], float4(1, 0, 0, HasFourthComponent ? -1.f : 1.f));
         EXPECT_EQ(Tangents[1], float4(0, 1, 0, 1));
         EXPECT_EQ(Colors[0], float4(1, 0, 128.f / 255.f, HasFourthComponent ? 0.f : 1.f));
         EXPECT_EQ(Colors[1], float4(0, 1, 0, HasFourthComponent ? 64.f / 255.f : 1.f));
+        const Int16 Sign = HasFourthComponent ? -32767 : 32767;
+        EXPECT_EQ(Packed[0].Tangent, (std::array<Int16, 4>{32767, 0, 0, Sign}));
+        EXPECT_EQ(Packed[1].Tangent, (std::array<Int16, 4>{0, 32767, 0, 32767}));
+        EXPECT_EQ(Packed[0].Color, (std::array<Uint8, 4>{255, 0, 128, HasFourthComponent ? Uint8{0} : Uint8{255}}));
+        EXPECT_EQ(Packed[1].Color, (std::array<Uint8, 4>{0, 255, 0, HasFourthComponent ? Uint8{64} : Uint8{255}}));
     }
 }
 

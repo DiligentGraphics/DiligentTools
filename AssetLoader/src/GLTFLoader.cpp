@@ -152,7 +152,7 @@ InputLayoutDescX VertexAttributesToInputLayout(const VertexAttributeDesc* pAttri
     for (Uint32 i = 0; i < NumAttributes; ++i)
     {
         const VertexAttributeDesc& Attrib       = pAttributes[i];
-        const bool                 IsNormalized = (Attrib.ValueType == VT_UINT8 || Attrib.ValueType == VT_INT8);
+        const bool                 IsNormalized = VertexDataConverter::ResolveNormalization(Attrib.ValueType, Attrib.IsNormalized);
         InputLayout.Add(i, Attrib.BufferId, Attrib.NumComponents, Attrib.ValueType, IsNormalized, Attrib.RelativeOffset);
     }
     return InputLayout;
@@ -451,6 +451,7 @@ Model::Model(const ModelCreateInfo& CI)
     for (size_t i = 0; i < NumVertexAttributes; ++i)
     {
         VertexAttributeDesc& Attrib = pDstVertAttribs[i];
+        Attrib.IsNormalized         = VertexDataConverter::ResolveNormalization(Attrib.ValueType, Attrib.IsNormalized);
 
         Uint32& ElementStride = VertexData.Strides[Attrib.BufferId];
         if (Attrib.RelativeOffset == VertexAttributeDesc{}.RelativeOffset)

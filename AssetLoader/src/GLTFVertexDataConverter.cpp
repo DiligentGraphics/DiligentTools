@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <type_traits>
 
 namespace Diligent
@@ -41,68 +42,42 @@ namespace GLTF
 namespace
 {
 
-template <typename DstType, bool Normalize, typename SrcType>
+template <typename DstType, bool SrcNormalized, bool DstNormalized, typename SrcType>
 inline DstType ConvertElement(SrcType Src)
 {
-    return static_cast<DstType>(Src);
+    if constexpr (SrcNormalized && DstNormalized)
+    {
+        // Rescale directly to avoid rounding twice. Identical formats use memcpy,
+        // so at most one of the two maxima can be 65535 and the product fits in Int32.
+        constexpr Int32 SrcMax = std::numeric_limits<SrcType>::max();
+        constexpr Int32 DstMax = std::numeric_limits<DstType>::max();
+        const Int32     Value  = std::max(static_cast<Int32>(Src), std::is_signed_v<DstType> ? -SrcMax : 0);
+        const Int32     Bias   = Value < 0 ? -(SrcMax / 2) : SrcMax / 2;
+        return static_cast<DstType>((Value * DstMax + Bias) / SrcMax);
+    }
+    else if constexpr (DstNormalized)
+    {
+        constexpr float Max   = static_cast<float>(std::numeric_limits<DstType>::max());
+        constexpr float Min   = std::is_signed_v<DstType> ? -Max : 0.f;
+        const float     Value = static_cast<float>(Src);
+        const float     Bias  = std::is_signed_v<DstType> && Value < 0.f ? -0.5f : 0.5f;
+
+        // Store the result by value so MSVC emits min/max instructions without spilling operands to the stack.
+        const float Capped = std::min(Value * Max + Bias, Max);
+        return static_cast<DstType>(std::max(Min, Capped));
+    }
+    else if constexpr (SrcNormalized)
+    {
+        constexpr float Max = static_cast<float>(std::numeric_limits<SrcType>::max());
+        return std::max(static_cast<float>(Src), -Max) / Max;
+    }
+    else
+    {
+        return static_cast<DstType>(Src);
+    }
 }
 
-// =========================== float -> Int8/Uint8 ============================
-template <>
-inline Uint8 ConvertElement<Uint8, true, float>(float Src)
-{
-    return static_cast<Uint8>(clamp(Src * 255.f + 0.5f, 0.f, 255.f));
-}
-
-template <>
-inline Uint8 ConvertElement<Uint8, false, float>(float Src)
-{
-    return ConvertElement<Uint8, true>(Src);
-}
-
-template <>
-inline Int8 ConvertElement<Int8, true, float>(float Src)
-{
-    float r = Src > 0.f ? +0.5f : -0.5f;
-    return static_cast<Int8>(clamp(Src * 127.f + r, -127.f, 127.f));
-}
-
-template <>
-inline Int8 ConvertElement<Int8, false, float>(float Src)
-{
-    return ConvertElement<Int8, true>(Src);
-}
-
-
-// =========================== Int8/Uint8 -> float ============================
-template <>
-inline float ConvertElement<float, true, Int8>(Int8 Src)
-{
-    return std::max(static_cast<float>(Src), -127.f) / 127.f;
-}
-
-template <>
-inline float ConvertElement<float, true, Uint8>(Uint8 Src)
-{
-    return static_cast<float>(Src) / 255.f;
-}
-
-
-// ========================== Int16/Uint16 -> float ===========================
-template <>
-inline float ConvertElement<float, true, Int16>(Int16 Src)
-{
-    return std::max(static_cast<float>(Src), -32767.f) / 32767.f;
-}
-
-template <>
-inline float ConvertElement<float, true, Uint16>(Uint16 Src)
-{
-    return static_cast<float>(Src) / 65535.f;
-}
-
-
-template <typename SrcType, typename DstType, bool IsNormalized>
+template <typename SrcType, typename DstType, bool SrcNormalized = false, bool DstNormalized = false>
 bool WriteAttributeData(const VertexDataConverter::WriteAttribs& Attribs)
 {
     const Uint32 NumComponentsToCopy = std::min(Attribs.NumSrcComponents, Attribs.NumDstComponents);
@@ -121,7 +96,7 @@ bool WriteAttributeData(const VertexDataConverter::WriteAttribs& Attribs)
     const Uint8* pSrcBytes = static_cast<const Uint8*>(Attribs.pSrc);
     Uint8*       pDstBytes = static_cast<Uint8*>(Attribs.pDst);
 
-    if constexpr (std::is_same<SrcType, DstType>::value)
+    if constexpr (std::is_same_v<SrcType, DstType> && SrcNormalized == DstNormalized)
     {
         const size_t NumBytesToCopy = sizeof(SrcType) * size_t{NumComponentsToCopy};
 
@@ -143,7 +118,7 @@ bool WriteAttributeData(const VertexDataConverter::WriteAttribs& Attribs)
                 SrcType SrcValue{};
                 std::memcpy(&SrcValue, pSrcCmpBytes + size_t{Cmp} * sizeof(SrcType), sizeof(SrcValue));
 
-                const DstType DstValue = ConvertElement<DstType, IsNormalized>(SrcValue);
+                const DstType DstValue = ConvertElement<DstType, SrcNormalized, DstNormalized>(SrcValue);
                 std::memcpy(pDstCmpBytes + size_t{Cmp} * sizeof(DstType), &DstValue, sizeof(DstValue));
             }
         }
@@ -152,25 +127,53 @@ bool WriteAttributeData(const VertexDataConverter::WriteAttribs& Attribs)
     return true;
 }
 
+constexpr bool SupportsNormalization(VALUE_TYPE Type) noexcept
+{
+    return Type == VT_INT8 || Type == VT_UINT8 || Type == VT_INT16 || Type == VT_UINT16;
+}
+
+template <VALUE_TYPE SrcType, VALUE_TYPE DstType>
+bool WriteTypedAttribute(const VertexDataConverter::WriteAttribs& Attribs, bool DstNormalized)
+{
+    using Src = typename VALUE_TYPE2CType<SrcType>::CType;
+    using Dst = typename VALUE_TYPE2CType<DstType>::CType;
+
+    // Select the conversion once for the entire attribute stream.
+    if constexpr (SupportsNormalization(DstType))
+    {
+        if (DstNormalized)
+        {
+            if constexpr (SupportsNormalization(SrcType))
+            {
+                if (Attribs.SrcNormalized)
+                    return WriteAttributeData<Src, Dst, true, true>(Attribs);
+            }
+            return WriteAttributeData<Src, Dst, false, true>(Attribs);
+        }
+    }
+    else if constexpr (DstType == VT_FLOAT32 && SupportsNormalization(SrcType))
+    {
+        if (Attribs.SrcNormalized)
+            return WriteAttributeData<Src, Dst, true>(Attribs);
+    }
+    return WriteAttributeData<Src, Dst>(Attribs);
+}
+
 bool IsSupportedValueType(VALUE_TYPE Type)
 {
-    switch (Type)
-    {
-        case VT_INT8:
-        case VT_INT16:
-        case VT_INT32:
-        case VT_UINT8:
-        case VT_UINT16:
-        case VT_UINT32:
-        case VT_FLOAT32:
-            return true;
-
-        default:
-            return false;
-    }
+    return SupportsNormalization(Type) || Type == VT_INT32 || Type == VT_UINT32 || Type == VT_FLOAT32;
 }
 
 } // namespace
+
+bool VertexDataConverter::ResolveNormalization(VALUE_TYPE Type, bool IsNormalized)
+{
+    if (!IsNormalized)
+        return false;
+
+    DEV_CHECK_WARN(Type != VT_INT32 && Type != VT_UINT32, "Ignoring normalization for 32-bit integer vertex attributes.");
+    return SupportsNormalization(Type);
+}
 
 bool VertexDataConverter::IsConversionSupported(VALUE_TYPE SrcType, VALUE_TYPE DstType)
 {
@@ -189,18 +192,14 @@ bool VertexDataConverter::Write(const WriteAttribs& Attribs)
     if (Attribs.SrcType == VT_FLOAT16)
     {
         // The supported half-to-half pair copies the encoding without conversion.
-        return WriteAttributeData<Uint16, Uint16, false>(Attribs);
+        return WriteAttributeData<Uint16, Uint16>(Attribs);
     }
 
-#define INNER_CASE(SrcType, DstType)                                            \
-    case DstType:                                                               \
-        return Attribs.IsNormalized ?                                           \
-            GLTF::WriteAttributeData<typename VALUE_TYPE2CType<SrcType>::CType, \
-                                     typename VALUE_TYPE2CType<DstType>::CType, \
-                                     true>(Attribs) :                           \
-            GLTF::WriteAttributeData<typename VALUE_TYPE2CType<SrcType>::CType, \
-                                     typename VALUE_TYPE2CType<DstType>::CType, \
-                                     false>(Attribs)
+    const bool DstNormalized = ResolveNormalization(Attribs.DstType, Attribs.DstNormalized);
+
+#define INNER_CASE(SrcType, DstType) \
+    case DstType:                    \
+        return WriteTypedAttribute<SrcType, DstType>(Attribs, DstNormalized)
 
 #define CASE(SrcType)                                      \
     case SrcType:                                          \
