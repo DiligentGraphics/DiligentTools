@@ -98,7 +98,7 @@ void TestOctahedralNormalStrides()
     constexpr Src      Min          = SrcType == VT_FLOAT32 ? Src{-1} : std::numeric_limits<Src>::lowest();
     const Src          Normals[][3] = {{1, -2, 3}, {Min, Max, 0}, {0, 0, Min}, {Max, Min, Min}, {0, 0, 0}};
     const PackedNormal Packed[]     = {{5461, -10922}, {-16384, 16384}, {32767, 32767}, {21845, -21845}, {-32767, -32767}};
-    constexpr Uint32   Count        = std::size(Normals);
+    constexpr Uint32   Count        = static_cast<Uint32>(std::size(Normals));
     static_assert(Count == std::size(Packed));
 
     CheckOctahedralNormalStrides<SrcType>(Normals, Packed, Count);
@@ -210,7 +210,7 @@ TEST(Tools_GLTFVertexDataConverter, OctahedralZeroNormal)
     std::array<PackedNormal, std::size(Normals)> Packed{};
     ASSERT_TRUE(VertexDataConverter::WriteOctahedralNormals({Normals, VT_FLOAT32, 3, sizeof(float3),
                                                              Packed.data(), VT_INT16, 2, sizeof(PackedNormal),
-                                                             std::size(Normals), false, true}));
+                                                             static_cast<Uint32>(std::size(Normals)), false, true}));
     for (size_t i = 0; i + 1 < Packed.size(); ++i)
     {
         EXPECT_EQ(Packed[i], (PackedNormal{-32767, -32767}));
@@ -323,7 +323,7 @@ TEST(Tools_GLTFVertexDataConverter, OctahedralNormalRounding)
         {0, 16384},
     };
     static_assert(std::size(Normals) == std::size(Expected));
-    CheckOctahedralNormalStrides<VT_FLOAT32>(Normals, Expected, std::size(Normals));
+    CheckOctahedralNormalStrides<VT_FLOAT32>(Normals, Expected, static_cast<Uint32>(std::size(Normals)));
 }
 
 // Invalid layouts must leave the output untouched. Empty streams need no storage.

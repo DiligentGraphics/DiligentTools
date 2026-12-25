@@ -254,7 +254,7 @@ TEST(Tools_GLTFLoader, VertexAttributeNormalization)
 
     GLTF::ModelCreateInfo CreateInfo;
     CreateInfo.VertexAttributes    = Attributes;
-    CreateInfo.NumVertexAttributes = std::size(Attributes);
+    CreateInfo.NumVertexAttributes = static_cast<Uint32>(std::size(Attributes));
     const GLTF::Model Model{CreateInfo};
     for (size_t i = 0; i < std::size(Attributes); ++i)
     {
