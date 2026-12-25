@@ -161,6 +161,38 @@ void TestOctahedralNormalStreamLayouts()
     }
 }
 
+template <VALUE_TYPE SrcType>
+void CheckConvertedNormals(Uint32 NumComponents, bool Normalized)
+{
+    using Src = typename VALUE_TYPE2CType<SrcType>::CType;
+
+    SCOPED_TRACE(::testing::Message() << "Type " << SrcType << ", components " << NumComponents << ", normalized " << Normalized);
+    constexpr Uint32 Count     = 129;
+    constexpr Uint32 DstStride = 7;
+    const Uint32     SrcStride = NumComponents * static_cast<Uint32>(sizeof(Src)) + 1;
+
+    std::vector<Uint8> Input(Count * SrcStride, 0xCD);
+    for (Uint32 i = 0; i < Count; ++i)
+    {
+        const Src Values[] = {
+            i == 0 ? std::numeric_limits<Src>::lowest() : static_cast<Src>(i % 127),
+            i == 0 ? std::numeric_limits<Src>::max() : static_cast<Src>((Count - i) % 127),
+            static_cast<Src>(i % 5), 1};
+        std::memcpy(Input.data() + 1 + i * SrcStride, Values, NumComponents * sizeof(Src));
+    }
+
+    float3             XYZ[Count]{};
+    std::vector<Uint8> Expected(Count * DstStride + 1, 0xA5);
+    std::vector<Uint8> Packed = Expected;
+    ASSERT_TRUE(VertexDataConverter::Write({Input.data() + 1, SrcType, NumComponents, SrcStride,
+                                            XYZ, VT_FLOAT32, 3, sizeof(float3), Count, Normalized}));
+    ASSERT_TRUE(VertexDataConverter::WriteOctahedralNormals({XYZ, VT_FLOAT32, 3, sizeof(float3),
+                                                             Expected.data() + 1, VT_INT16, 2, DstStride, Count, false, true}));
+    ASSERT_TRUE(VertexDataConverter::WriteOctahedralNormals({Input.data() + 1, SrcType, NumComponents, SrcStride,
+                                                             Packed.data() + 1, VT_INT16, 2, DstStride, Count, Normalized, true}));
+    EXPECT_EQ(Packed, Expected);
+}
+
 } // namespace
 
 // Check the axes, equator, lower-hemisphere folds and different input scales.
@@ -326,6 +358,33 @@ TEST(Tools_GLTFVertexDataConverter, OctahedralNormalRounding)
     CheckOctahedralNormalStrides<VT_FLOAT32>(Normals, Expected, static_cast<Uint32>(std::size(Normals)));
 }
 
+// Compare two complete conversion blocks and a tail with encoding a full float3 stream.
+TEST(Tools_GLTFVertexDataConverter, OctahedralNormalConversion)
+{
+    CheckConvertedNormals<VT_FLOAT32>(1, false);
+    CheckConvertedNormals<VT_FLOAT32>(2, false);
+    CheckConvertedNormals<VT_FLOAT32>(4, false);
+    CheckConvertedNormals<VT_INT8>(3, false);
+    CheckConvertedNormals<VT_INT16>(2, false);
+    CheckConvertedNormals<VT_INT16>(3, false);
+    CheckConvertedNormals<VT_INT16>(4, true);
+    CheckConvertedNormals<VT_INT32>(3, false);
+    CheckConvertedNormals<VT_UINT8>(3, true);
+    CheckConvertedNormals<VT_UINT16>(3, true);
+    CheckConvertedNormals<VT_UINT32>(3, false);
+}
+
+// Copy interleaved SNORM16 pairs verbatim, including both encodings of -1 and the zero sentinel.
+TEST(Tools_GLTFVertexDataConverter, OctahedralNormalCopy)
+{
+    const Int16  Normals[][3] = {{-32768, 12345, 1}, {-32767, -32767, 2}};
+    PackedNormal Packed[2]{};
+    ASSERT_TRUE(VertexDataConverter::WriteOctahedralNormals({Normals, VT_INT16, 2, sizeof(Normals[0]),
+                                                             Packed, VT_INT16, 2, sizeof(PackedNormal), 2, true, true}));
+    EXPECT_EQ(Packed[0], (PackedNormal{-32768, 12345}));
+    EXPECT_EQ(Packed[1], (PackedNormal{-32767, -32767}));
+}
+
 // Invalid layouts must leave the output untouched. Empty streams need no storage.
 TEST(Tools_GLTFVertexDataConverter, OctahedralNormalValidation)
 {
@@ -340,13 +399,14 @@ TEST(Tools_GLTFVertexDataConverter, OctahedralNormalValidation)
         {&Normal, VT_FLOAT32, 3, 12, nullptr, VT_INT16,  2, 4, 1, false, true},
         {&Normal, VT_FLOAT32, 3, 11, &Packed, VT_INT16,  2, 4, 1, false, true},
         {&Normal, VT_FLOAT32, 3, 12, &Packed, VT_INT16,  2, 3, 1, false, true},
-        {&Normal, VT_FLOAT32, 2, 12, &Packed, VT_INT16,  2, 4, 1, false, true},
+        {&Normal, VT_FLOAT32, 0, 12, &Packed, VT_INT16,  2, 4, 1, false, true},
+        {&Normal, VT_FLOAT32, 4, 12, &Packed, VT_INT16,  2, 4, 1, false, true},
+        {&Normal, VT_INT8,    5, 12, &Packed, VT_INT16,  2, 4, 1, false, true},
         {&Normal, VT_FLOAT32, 3, 12, &Packed, VT_INT16,  1, 4, 1, false, true},
         {&Normal, VT_FLOAT32, 3, 12, &Packed, VT_INT16,  2, 4, 1, false, false},
         {&Normal, VT_FLOAT32, 3, 12, &Packed, VT_UINT16, 2, 4, 1, false, true},
-        {&Normal, VT_INT8,    3, 12, &Packed, VT_INT16,  2, 4, 1, false, true},
-        {&Normal, VT_INT16,   3, 12, &Packed, VT_INT16,  2, 4, 1, false, true},
-        {&Normal, VT_UINT8,   3, 12, &Packed, VT_INT16,  2, 4, 1, true,  true},
+        {&Normal, VT_INT16,   2,  3, &Packed, VT_INT16,  2, 4, 1, true,  true},
+        {&Normal, VT_UINT8,   3,  2, &Packed, VT_INT16,  2, 4, 1, true,  true},
         {&Normal, VT_FLOAT16, 3, 12, &Packed, VT_INT16,  2, 4, 1, false, true},
     };
     // clang-format on

@@ -80,7 +80,9 @@ public:
     /// Returns false for unsupported type pairs or invalid data parameters.
     static bool Write(const WriteAttribs& Attribs);
 
-    /// Encodes three-component FLOAT32, SNORM8 or SNORM16 normals as octahedral SNORM16 pairs.
+    /// Encodes normals as octahedral SNORM16 pairs. Already encoded SNORM16 pairs are copied verbatim.
+    /// Other inputs accept 1 to 4 components of any type convertible to FLOAT32 by Write.
+    /// Missing XYZ components default to zero and the fourth component is ignored.
     /// The destination must have DstType = VT_INT16, NumDstComponents = 2 and DstNormalized = true.
     /// Input normals need not be unit length. Zero and nonfinite normals are stored as
     /// (-32767, -32767). After normalized vertex fetch, decode (-1, -1) as a zero vector.

@@ -163,15 +163,8 @@ __forceinline Vector2<Int16> EncodeOctahedralNormal(const float3& Normal)
 }
 
 template <typename SrcType>
-bool WriteOctahedralNormalData(const VertexDataConverter::WriteAttribs& Attribs)
+void WriteOctahedralNormalData(const VertexDataConverter::WriteAttribs& Attribs)
 {
-    if (Attribs.NumElements == 0)
-        return true;
-
-    if (Attribs.pSrc == nullptr || Attribs.pDst == nullptr ||
-        Attribs.SrcElementStride < 3 * sizeof(SrcType) || Attribs.DstElementStride < 2 * sizeof(Int16))
-        return false;
-
     const Uint8* pSrc      = static_cast<const Uint8*>(Attribs.pSrc);
     Uint8*       pDst      = static_cast<Uint8*>(Attribs.pDst);
     const Uint32 FirstElem = VertexPacking::WriteOctahedralNormals<SrcType>(Attribs);
@@ -191,6 +184,27 @@ bool WriteOctahedralNormalData(const VertexDataConverter::WriteAttribs& Attribs)
 
         const Vector2<Int16> Packed = EncodeOctahedralNormal(float3::MakeVector(XYZ));
         std::memcpy(pDst + size_t{i} * Attribs.DstElementStride, &Packed, sizeof(Packed));
+    }
+}
+
+bool WriteConvertedOctahedralNormals(const VertexDataConverter::WriteAttribs& Attribs)
+{
+    // Convert in blocks to reuse the SIMD encoder without allocating a full float3 stream.
+    // Write leaves missing components untouched, so zero-initialize the scratch space once.
+    constexpr Uint32 BlockSize = 64;
+    float3           Normals[BlockSize]{};
+    for (Uint32 First = 0; First < Attribs.NumElements;)
+    {
+        const Uint32 Count = std::min(BlockSize, Attribs.NumElements - First);
+        const Uint8* pSrc  = static_cast<const Uint8*>(Attribs.pSrc) + size_t{First} * Attribs.SrcElementStride;
+        Uint8*       pDst  = static_cast<Uint8*>(Attribs.pDst) + size_t{First} * Attribs.DstElementStride;
+        if (!VertexDataConverter::Write({pSrc, Attribs.SrcType, Attribs.NumSrcComponents, Attribs.SrcElementStride,
+                                         Normals, VT_FLOAT32, 3, sizeof(float3), Count, Attribs.SrcNormalized}))
+            return false;
+
+        WriteOctahedralNormalData<float>({Normals, VT_FLOAT32, 3, sizeof(float3),
+                                          pDst, VT_INT16, 2, Attribs.DstElementStride, Count, false, true});
+        First += Count;
     }
     return true;
 }
@@ -304,17 +318,38 @@ bool VertexDataConverter::Write(const WriteAttribs& Attribs)
 
 bool VertexDataConverter::WriteOctahedralNormals(const WriteAttribs& Attribs)
 {
-    if (Attribs.NumSrcComponents != 3 ||
+    if (!IsSupportedValueType(Attribs.SrcType) || Attribs.NumSrcComponents == 0 || Attribs.NumSrcComponents > 4 ||
         Attribs.DstType != VT_INT16 || Attribs.NumDstComponents != 2 || !Attribs.DstNormalized)
         return false;
 
-    switch (Attribs.SrcType)
+    if (Attribs.NumElements == 0)
+        return true;
+
+    if (Attribs.pSrc == nullptr || Attribs.pDst == nullptr ||
+        Attribs.SrcElementStride < GetValueSize(Attribs.SrcType) * Attribs.NumSrcComponents ||
+        Attribs.DstElementStride < 2 * sizeof(Int16))
+        return false;
+
+    // Interleaved input may already contain octahedral normals.
+    if (Attribs.SrcType == VT_INT16 && Attribs.SrcNormalized && Attribs.NumSrcComponents == 2)
+        return Write(Attribs);
+
+    if (Attribs.NumSrcComponents >= 3 && Attribs.SrcType == VT_FLOAT32)
     {
-        case VT_FLOAT32: return WriteOctahedralNormalData<float>(Attribs);
-        case VT_INT8: return Attribs.SrcNormalized && WriteOctahedralNormalData<Int8>(Attribs);
-        case VT_INT16: return Attribs.SrcNormalized && WriteOctahedralNormalData<Int16>(Attribs);
-        default: return false;
+        WriteOctahedralNormalData<float>(Attribs);
     }
+    else if (Attribs.NumSrcComponents == 3 && Attribs.SrcType == VT_INT8 && Attribs.SrcNormalized)
+    {
+        WriteOctahedralNormalData<Int8>(Attribs);
+    }
+    else if (Attribs.NumSrcComponents == 3 && Attribs.SrcType == VT_INT16 && Attribs.SrcNormalized)
+    {
+        WriteOctahedralNormalData<Int16>(Attribs);
+    }
+    else
+        return WriteConvertedOctahedralNormals(Attribs);
+
+    return true;
 }
 
 bool VertexDataConverter::WriteDefault(const WriteDefaultAttribs& Attribs)
