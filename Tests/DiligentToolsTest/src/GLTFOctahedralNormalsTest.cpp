@@ -58,6 +58,38 @@ float3 DecodeOctahedralNormal(const PackedNormal& Packed)
 }
 
 template <VALUE_TYPE SrcType>
+void CheckOctahedralNormalStrides(const typename VALUE_TYPE2CType<SrcType>::CType (*Normals)[3],
+                                  const PackedNormal* Packed,
+                                  Uint32              Count,
+                                  Uint32              SrcOffset = 1,
+                                  Uint32              DstOffset = 3)
+{
+    SCOPED_TRACE(::testing::Message() << "Count " << Count << ", offsets " << SrcOffset << "/" << DstOffset);
+    for (const Uint32 SrcStride : {Uint32{sizeof(Normals[0])}, Uint32{sizeof(Normals[0])} + 1, 16u})
+    {
+        for (const Uint32 DstStride : {4u, 9u})
+        {
+            SCOPED_TRACE(SrcStride);
+            SCOPED_TRACE(DstStride);
+            // End the source at the allocation boundary so ASan catches overreads.
+            std::vector<Uint8> Input(SrcOffset + (Count - 1) * SrcStride + sizeof(Normals[0]), 0xCD);
+            std::vector<Uint8> Output(DstOffset + Count * DstStride + 8, 0xA5);
+            std::vector<Uint8> Expected = Output;
+            for (Uint32 i = 0; i < Count; ++i)
+            {
+                std::memcpy(Input.data() + SrcOffset + i * SrcStride, Normals[i], sizeof(Normals[i]));
+                std::memcpy(Expected.data() + DstOffset + i * DstStride, &Packed[i], sizeof(Packed[i]));
+            }
+
+            ASSERT_TRUE(VertexDataConverter::WriteOctahedralNormals({Input.data() + SrcOffset, SrcType, 3, SrcStride,
+                                                                     Output.data() + DstOffset, VT_INT16, 2, DstStride,
+                                                                     Count, SrcType != VT_FLOAT32, true}));
+            EXPECT_EQ(Output, Expected);
+        }
+    }
+}
+
+template <VALUE_TYPE SrcType>
 void TestOctahedralNormalStrides()
 {
     using Src = typename VALUE_TYPE2CType<SrcType>::CType;
@@ -69,25 +101,62 @@ void TestOctahedralNormalStrides()
     constexpr Uint32   Count        = std::size(Normals);
     static_assert(Count == std::size(Packed));
 
-    for (const Uint32 SrcStride : {Uint32{sizeof(Normals[0])}, 16u})
-    {
-        for (const Uint32 DstStride : {4u, 9u})
-        {
-            SCOPED_TRACE(SrcStride);
-            SCOPED_TRACE(DstStride);
-            std::vector<Uint8> Input(1 + (Count - 1) * SrcStride + sizeof(Normals[0]), 0xCD);
-            std::vector<Uint8> Output(3 + Count * DstStride + 8, 0xA5);
-            std::vector<Uint8> Expected = Output;
-            for (Uint32 i = 0; i < Count; ++i)
-            {
-                std::memcpy(Input.data() + 1 + i * SrcStride, Normals[i], sizeof(Normals[i]));
-                std::memcpy(Expected.data() + 3 + i * DstStride, &Packed[i], sizeof(Packed[i]));
-            }
+    CheckOctahedralNormalStrides<SrcType>(Normals, Packed, Count);
+}
 
-            ASSERT_TRUE(VertexDataConverter::WriteOctahedralNormals({Input.data() + 1, SrcType, 3, SrcStride,
-                                                                     Output.data() + 3, VT_INT16, 2, DstStride,
-                                                                     Count, SrcType != VT_FLOAT32, true}));
-            EXPECT_EQ(Output, Expected);
+template <VALUE_TYPE SrcType, size_t N>
+void EncodeScalarNormals(const typename VALUE_TYPE2CType<SrcType>::CType (&Normals)[N][3], PackedNormal (&Reference)[N])
+{
+    // One vertex at a time always takes the scalar path.
+    for (size_t i = 0; i < N; ++i)
+    {
+        ASSERT_TRUE(VertexDataConverter::WriteOctahedralNormals({Normals[i], SrcType, 3, sizeof(Normals[i]),
+                                                                 &Reference[i], VT_INT16, 2, sizeof(PackedNormal),
+                                                                 1, SrcType != VT_FLOAT32, true}));
+    }
+}
+
+template <VALUE_TYPE SrcType, size_t N>
+void TestPackedOctahedralNormals(const typename VALUE_TYPE2CType<SrcType>::CType (&Normals)[N][3])
+{
+    SCOPED_TRACE(SrcType);
+    PackedNormal Reference[N] = {};
+    ASSERT_NO_FATAL_FAILURE(EncodeScalarNormals<SrcType>(Normals, Reference));
+    for (Uint32 Count = 1; Count <= N; ++Count)
+    {
+        CheckOctahedralNormalStrides<SrcType>(Normals, Reference, Count);
+    }
+}
+
+template <VALUE_TYPE SrcType>
+void TestOctahedralNormalStreamLayouts()
+{
+    SCOPED_TRACE(SrcType);
+    using Src = typename VALUE_TYPE2CType<SrcType>::CType;
+
+    // Give each vertex a distinct direction so repeated or skipped blocks are visible.
+    constexpr Uint32 MaxCount             = 257;
+    Src              Normals[MaxCount][3] = {};
+    for (int i = 0; i < static_cast<int>(MaxCount); ++i)
+    {
+        Normals[i][0] = static_cast<Src>(i % 16 - 8);
+        Normals[i][1] = static_cast<Src>(i / 16 - 8);
+        Normals[i][2] = static_cast<Src>((i & 1) ? -1 : 1);
+    }
+
+    PackedNormal Reference[MaxCount] = {};
+    ASSERT_NO_FATAL_FAILURE(EncodeScalarNormals<SrcType>(Normals, Reference));
+    for (const Uint32 Count : {15u, 16u, 17u, 31u, 32u, 33u, MaxCount})
+    {
+        CheckOctahedralNormalStrides<SrcType>(Normals, Reference, Count);
+    }
+
+    // Two complete SIMD blocks followed by one scalar vertex.
+    for (Uint32 SrcOffset = 0; SrcOffset < 16; ++SrcOffset)
+    {
+        for (Uint32 DstOffset = 0; DstOffset < 16; ++DstOffset)
+        {
+            CheckOctahedralNormalStrides<SrcType>(Normals, Reference, 9, SrcOffset, DstOffset);
         }
     }
 }
@@ -193,6 +262,68 @@ TEST(Tools_GLTFVertexDataConverter, OctahedralNormalStrides)
     TestOctahedralNormalStrides<VT_FLOAT32>();
     TestOctahedralNormalStrides<VT_INT8>();
     TestOctahedralNormalStrides<VT_INT16>();
+}
+
+// Compare packed SIMD blocks and all tail lengths byte for byte with scalar encoding.
+TEST(Tools_GLTFVertexDataConverter, OctahedralNormalPackedStreams)
+{
+    constexpr float NaN = std::numeric_limits<float>::quiet_NaN();
+    constexpr float Inf = std::numeric_limits<float>::infinity();
+    // clang-format off
+    TestPackedOctahedralNormals<VT_FLOAT32>({
+        {1, -2, 3}, {-1, 1, 0}, {-5, -3, -7}, {2, 1, -1},
+        {-17, 31, 9}, {3, -11, -13}, {0, 0, -1}, {0, 0, 0},
+        {-1, -0.f, -1}, {-0.f, -1, -1}, {-1e-6f, -1e-6f, -1}, {-9, 5, 1},
+        {NaN, 0, 1}, {1, 2, -3}, {0, -Inf, -1}, {-3, 2, 1},
+    });
+    TestPackedOctahedralNormals<VT_INT8>({
+        {1, -2, 3}, {-1, 1, 0}, {-5, -3, -7}, {2, 1, -1},
+        {-17, 31, 9}, {3, -11, -13}, {0, 0, -1}, {0, 0, 0},
+        {-128, 127, 0}, {127, -128, 1}, {-128, 2, -128}, {-3, 2, 1},
+    });
+    TestPackedOctahedralNormals<VT_INT16>({
+        {1, -2, 3}, {-1, 1, 0}, {-5, -3, -7}, {2, 1, -1},
+        {-17, 31, 9}, {3, -11, -13}, {0, 0, -1}, {0, 0, 0},
+        {-32768, 32767, 0}, {32767, -32768, 1}, {-32768, 2, -32768}, {-3, 2, 1},
+    });
+    // clang-format on
+}
+
+// Exercise larger block boundaries and all 256 source/destination alignment pairs.
+TEST(Tools_GLTFVertexDataConverter, OctahedralNormalStreamLayouts)
+{
+    TestOctahedralNormalStreamLayouts<VT_FLOAT32>();
+    TestOctahedralNormalStreamLayouts<VT_INT8>();
+    TestOctahedralNormalStreamLayouts<VT_INT16>();
+}
+
+// At a projected magnitude of 0.5, SNORM16 rounds 16383.5 away from zero.
+TEST(Tools_GLTFVertexDataConverter, OctahedralNormalRounding)
+{
+    const float Below        = std::nextafter(0.5f, 0.f);
+    const float Above        = std::nextafter(0.5f, 1.f);
+    const float Normals[][3] = {
+        {Below, 0, 0.5f},
+        {0.5f, 0, 0.5f},
+        {Above, 0, 0.5f},
+        {-0.5f, 0, 0.5f},
+        {0, -Below, 0.5f},
+        {0, -0.5f, 0.5f},
+        {0, -Above, 0.5f},
+        {0, 0.5f, 0.5f},
+    };
+    const PackedNormal Expected[] = {
+        {16383, 0},
+        {16384, 0},
+        {16384, 0},
+        {-16384, 0},
+        {0, -16383},
+        {0, -16384},
+        {0, -16384},
+        {0, 16384},
+    };
+    static_assert(std::size(Normals) == std::size(Expected));
+    CheckOctahedralNormalStrides<VT_FLOAT32>(Normals, Expected, std::size(Normals));
 }
 
 // Invalid layouts must leave the output untouched. Empty streams need no storage.

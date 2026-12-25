@@ -25,6 +25,7 @@
  */
 
 #include "GLTFVertexDataConverter.hpp"
+#include "GLTFOctahedralNormalPacking.hpp"
 #include "GLTFVertexDataPacking.hpp"
 
 #include "BasicMath.hpp"
@@ -137,14 +138,14 @@ bool WriteAttributeData(const VertexDataConverter::WriteAttribs& Attribs)
 
 __forceinline Vector2<Int16> EncodeOctahedralNormal(const float3& Normal)
 {
-    constexpr Int16          Max        = std::numeric_limits<Int16>::max();
+    constexpr Int16          Max        = VertexPacking::OctahedralMax;
     constexpr Vector2<Int16> ZeroNormal = {-Max, -Max};
 
     const float X      = std::abs(Normal.x);
     const float Y      = std::abs(Normal.y);
     const float L1Norm = X + Y + std::abs(Normal.z);
     // Reject normals that would produce a nonfinite quantization scale.
-    if (L1Norm <= Max / std::numeric_limits<float>::max() || !std::isfinite(L1Norm))
+    if (L1Norm <= VertexPacking::MinOctahedralL1Norm || !std::isfinite(L1Norm))
         return ZeroNormal;
 
     // Fold the lower hemisphere before scaling. For z < 0, 1 - |y| / L1 = (|x| - z) / L1.
@@ -171,9 +172,10 @@ bool WriteOctahedralNormalData(const VertexDataConverter::WriteAttribs& Attribs)
         Attribs.SrcElementStride < 3 * sizeof(SrcType) || Attribs.DstElementStride < 2 * sizeof(Int16))
         return false;
 
-    const Uint8* pSrc = static_cast<const Uint8*>(Attribs.pSrc);
-    Uint8*       pDst = static_cast<Uint8*>(Attribs.pDst);
-    for (Uint32 i = 0; i < Attribs.NumElements; ++i)
+    const Uint8* pSrc      = static_cast<const Uint8*>(Attribs.pSrc);
+    Uint8*       pDst      = static_cast<Uint8*>(Attribs.pDst);
+    const Uint32 FirstElem = VertexPacking::WriteOctahedralNormals<SrcType>(Attribs);
+    for (Uint32 i = FirstElem; i < Attribs.NumElements; ++i)
     {
         SrcType XYZ[3];
         std::memcpy(XYZ, pSrc + size_t{i} * Attribs.SrcElementStride, sizeof(XYZ));

@@ -3,6 +3,7 @@ cmake_minimum_required (VERSION 3.10)
 project(Diligent-AssetLoader CXX)
 
 set(INCLUDE
+    include/GLTFOctahedralNormalPacking.hpp
     include/GLTFVertexDataPacking.hpp
 )
 
