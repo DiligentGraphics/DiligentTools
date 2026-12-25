@@ -83,11 +83,6 @@ inline Byte16 PackBytes(Short8 Lo, Short8 Hi)
     return wasm_u8x16_narrow_i16x8(Lo, Hi);
 }
 
-inline Byte16 PreserveAlpha(Byte16 RGB, Byte16 Dst)
-{
-    return wasm_v128_bitselect(RGB, Dst, wasm_i32x4_splat(0x00FFFFFF));
-}
-
 #    elif DILIGENT_NEON_SUPPORTED
 
 using Float4 = float32x4_t;
@@ -124,11 +119,6 @@ inline Short8 PackPair(Float4 A, Float4 B)
 inline Byte16 PackBytes(Short8 Lo, Short8 Hi)
 {
     return vcombine_u8(vqmovun_s16(Lo), vqmovun_s16(Hi));
-}
-
-inline Byte16 PreserveAlpha(Byte16 RGB, Byte16 Dst)
-{
-    return vbslq_u8(vreinterpretq_u8_u32(vdupq_n_u32(0x00FFFFFF)), RGB, Dst);
 }
 
 #    else
@@ -168,12 +158,6 @@ inline Byte16 PackBytes(Short8 Lo, Short8 Hi)
     return _mm_packus_epi16(Lo, Hi);
 }
 
-inline Byte16 PreserveAlpha(Byte16 RGB, Byte16 Dst)
-{
-    const __m128i Mask = _mm_set1_epi32(0x00FFFFFF);
-    return _mm_or_si128(_mm_and_si128(Mask, RGB), _mm_andnot_si128(Mask, Dst));
-}
-
 #    endif
 
 inline Float4 LoadFloat4(const Uint8* pSrc)
@@ -198,14 +182,19 @@ inline void PackColors(const Uint8* pSrc, Uint8* pDst)
         D = RotateLeft(D);
     }
 
-    Byte16 Colors = PackBytes(PackPair<Uint8>(A, B), PackPair<Uint8>(C, D));
+    const Byte16 Colors = PackBytes(PackPair<Uint8>(A, B), PackPair<Uint8>(C, D));
     if constexpr (NumComponents == 3)
     {
-        Byte16 Original;
-        std::memcpy(&Original, pDst, sizeof(Original));
-        Colors = PreserveAlpha(Colors, Original);
+        // Leave alpha untouched. Reading it back from write-combined upload memory is expensive.
+        for (size_t Offset = 0; Offset < sizeof(Colors); Offset += 4)
+        {
+            std::memcpy(pDst + Offset, reinterpret_cast<const Uint8*>(&Colors) + Offset, 3);
+        }
     }
-    std::memcpy(pDst, &Colors, sizeof(Colors));
+    else
+    {
+        std::memcpy(pDst, &Colors, sizeof(Colors));
+    }
 }
 
 template <typename DstType, Uint32 SrcComponents>
